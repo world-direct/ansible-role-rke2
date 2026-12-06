@@ -175,6 +175,16 @@ argument_specs:
         default: true
         description: "Enable kube-vip leader election"
 
+      rke2_keepalived_router_id:
+        type: int
+        default: 11
+        description: "Keepalived virtual router id"
+
+      rke2_keepalived_pass:
+        type: str
+        default: "rke2servers"
+        description: "Keepalived virtual router password"
+
       rke2_additional_sans:
         type: list
         default: []
@@ -226,6 +236,11 @@ argument_specs:
         type: str
         default: "/var/lib/rancher/rke2"
         description: "Local data directory for RKE2"
+
+      rke2_config_dir_mode:
+        type: str
+        default: "0755"
+        description: "Permissions of the RKE2 config directory (/etc/rancher/rke2)"
 
       rke2_artifact_url:
         type: str
@@ -351,6 +366,11 @@ argument_specs:
         type: str
         default: "templates/config.yaml.j2"
         description: "Path to RKE2 config file template"
+
+      rke2_audit_policy_path:
+        type: str
+        default: ""
+        description: "Path to RKE2 audit policy file"
 
       rke2_etcd_snapshot_source_dir:
         type: str
@@ -527,6 +547,16 @@ argument_specs:
         default: "--for=condition=Ready -A --all pod --field-selector=metadata.namespace!=kube-system,status.phase!=Succeeded"
         description: "The args passed to the kubectl wait command"
 
+      rke2_rolling_restart_pre_tasks_file:
+        type: str
+        default: ""
+        description: "(Optional) Task file to include before a node is drained during rolling restart"
+
+      rke2_rolling_restart_post_tasks_file:
+        type: str
+        default: ""
+        description: "(Optional) Task file to include after a node is uncordoned during rolling restart"
+
       rke2_debug:
         type: bool
         default: false
@@ -553,7 +583,7 @@ argument_specs:
 
       rke2_node_name:
         type: str
-        default: "{{ inventory_hostname }}"
+        default: "{{ inventory_hostname | lower }}"
         description: "The value for the node-name configuration item"
 
       rke2_cluster_cidr:

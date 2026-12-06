@@ -7,27 +7,36 @@
 
 [<img src="https://lablabs.io/static/ll-logo.png" width=350px>](https://lablabs.io/)
 
-This Ansible role will deploy [RKE2](https://docs.rke2.io/) Kubernetes Cluster. RKE2 will be installed using the tarball method.
+This Ansible role deploys an [RKE2](https://docs.rke2.io/) Kubernetes cluster. The role installs RKE2 with the tarball method.
 
-The Role can install the RKE2 in 3 modes:
+The role supports three deployment modes:
 
-- RKE2 single node
+- A single node.
+- One server (master) node with one or more agent (worker) nodes.
+- Multiple server nodes in High Availability (HA) mode, with zero or more agent nodes.
 
-- RKE2 Cluster with one Server(Master) node and one or more Agent(Worker) nodes
+In HA mode, use an odd number of server nodes. We recommend three. The server nodes run etcd, the Kubernetes API and the other control plane services. A Keepalived or kube-vip virtual IP (VIP) address gives access to the API.
 
-- RKE2 Cluster with Server(Master) in High Availability mode and zero or more Agent(Worker) nodes. In HA mode you should have an odd number (three recommended) of server(master) nodes that will run etcd, the Kubernetes API (Keepalived VIP or Kube-VIP address), and other control plane services.
+You can use all three modes in an air-gapped environment with local artifacts.
 
----
-- Additionally it is possible to install the RKE2 Cluster (all 3 modes) in Air-Gapped functionality with the use of local artifacts.
+### Upgrades and restarts
 
-> It is possible to upgrade RKE2 by changing `rke2_version` variable and re-running the playbook with this role. During the upgrade process the RKE2 service on the nodes will be restarted one by one. The Ansible Role will check if the node on which the service was restarted is in Ready state and only then proceed with restarting service on another Kubernetes node.
->
-> Optionally, set `rke2_reboot_node_after_upgrade: true` to reboot each node (instead of only restarting the RKE2 service) after it has been upgraded, still one by one. The node is cordoned and drained first (implied automatically, regardless of `rke2_drain_node_during_upgrade`), then rebooted, and the role waits for it to come back and for all nodes to be `Ready` before proceeding to the next one. Use `rke2_reboot_timeout` (default `600` seconds) to bound how long to wait for a node to return.
+To upgrade RKE2, change the `rke2_version` variable and run the playbook again. The role restarts the RKE2 service on the nodes one by one. It continues to the next node only after all nodes are `Ready`.
+
+To reboot each node during an upgrade, set `rke2_reboot_node_after_upgrade: true`. The role then does these steps for one node at a time:
+
+1. It cordons and drains the node, also when `rke2_drain_node_during_upgrade` is `false`.
+2. It reboots the node.
+3. It waits for the node to come back. `rke2_reboot_timeout` sets the maximum time (default: `600` seconds).
+4. It waits until all nodes are `Ready`.
+
+> **Note:** A change of a configuration file also restarts RKE2 on the nodes one by one. This restart does not drain the nodes, and it does not run the rolling restart task files.
 
 ## Requirements for Ansible Controller
 
-* Ansible 2.10+
-* `netaddr` Python package
+* Ansible 2.10 or later
+* The `netaddr` Python package
+* The `community.general` and `ansible.utils` collections (see `requirements.yml`)
 
 ## Tested on
 
@@ -36,7 +45,7 @@ The Role can install the RKE2 in 3 modes:
 
 ## Role Variables
 
-This is a copy of `defaults/main.yml`
+The block below shows the variables and their default values from `defaults/main.yml`.
 
 ```yaml
 ---
@@ -151,6 +160,12 @@ rke2_kubevip_cloud_controller_resources: {}
 #  requests:
 #    memory: 40Mi
 
+# Keepalived virtual router id.
+rke2_keepalived_router_id: 11
+
+# Keepalived authentication password
+rke2_keepalived_pass: 'rke2servers'
+
 # Add additional SANs in k8s API TLS cert
 rke2_additional_sans: []
 
@@ -182,6 +197,9 @@ rke2_install_bash_url: https://get.rke2.io
 
 # Local data directory for RKE2
 rke2_data_path: /var/lib/rancher/rke2
+
+# Permissions of the RKE2 config directory (/etc/rancher/rke2)
+rke2_config_dir_mode: "0755"
 
 # Default URL to fetch artifacts
 rke2_artifact_url: https://github.com/rancher/rke2/releases/download/
@@ -271,6 +289,13 @@ rke2_custom_registry_path: templates/registries.yaml.j2
 
 # Path to RKE2 config file template
 rke2_config: templates/config.yaml.j2
+
+# (Optional) Path to RKE2 audit policy file
+# Copys the configured file into /etc/rancher/rke2/audit-policy.yaml
+# Enable by setting rke2_kube_apiserver_args with following arguments
+#   - "audit-policy-file=/etc/rancher/rke2/audit-policy.yaml"
+#   - "audit-log-path=/var/lib/rancher/rke2/server/logs/audit.log"
+# rke2_audit_policy_path: "templates/audit-policy.yaml"
 
 # Etcd snapshot source directory
 rke2_etcd_snapshot_source_dir: etcd_snapshots
@@ -397,8 +422,11 @@ rke2_drain_node_during_upgrade: false
 rke2_drain_additional_args: ""
 
 # Reboot each node after it has been upgraded, one at a time, as part of the rolling
-# upgrade. Enabling this implies cordon+drain of the node regardless of
-# rke2_drain_node_during_upgrade, so workloads are evacuated before the reboot.
+# upgrade (triggered when rke2_version changes). Instead of only restarting the RKE2
+# service, the whole node is rebooted and the play waits for it to come back and for
+# all nodes to be Ready before moving on to the next one. Enabling this implies
+# cordon+drain of the node regardless of rke2_drain_node_during_upgrade, so workloads
+# are evacuated before the reboot.
 rke2_reboot_node_after_upgrade: false
 # Maximum time in seconds to wait for a rebooted node to become reachable again
 rke2_reboot_timeout: 600
@@ -410,6 +438,11 @@ rke2_wait_for_all_pods_to_be_ready: false
 rke2_wait_for_all_pods_to_be_healthy: false
 # The args passed to the kubectl wait command
 rke2_wait_for_all_pods_to_be_healthy_args: --for=condition=Ready -A --all pod --field-selector=metadata.namespace!=kube-system,status.phase!=Succeeded
+
+# (Optional) Task file to run BEFORE a node is drained
+rke2_rolling_restart_pre_tasks_file: ""
+# (Optional) Task file to run AFTER an node is uncordoned
+rke2_rolling_restart_post_tasks_file: ""
 
 # Enable debug mode (rke2-service)
 rke2_debug: false
@@ -435,8 +468,9 @@ rke2_kubelet_config: {}
 # rke2_kube_proxy_extra_mount:
 #   - "/lib/modules:/lib/modules:ro"
 
-# The value for the node-name configuration item
-rke2_node_name: "{{ inventory_hostname }}"
+# The value for the node-name configuration item.
+# Lowercased because the kubelet lowercases the node name it registers.
+rke2_node_name: "{{ inventory_hostname | lower }}"
 
 # default pod network range for rke2
 rke2_cluster_cidr:
@@ -452,8 +486,8 @@ rke2_selinux: false
 
 ## Inventory file example
 
-This role relies on nodes distribution to `masters` and `workers` inventory groups.
-The RKE2 Kubernetes master/server nodes must belong to `masters` group and worker/agent nodes must be the members of `workers` group. Both groups has to be the children of `k8s_cluster` group.
+The role uses inventory groups to find the node type. Put the server nodes in the `masters` group. Put the agent nodes in the `workers` group.
+Make both groups children of the `k8s_cluster` group.
 
 ```ini
 [masters]
@@ -471,9 +505,11 @@ masters
 workers
 ```
 
-## Playbook example
+## Playbook examples
 
-This playbook will deploy RKE2 to a single node acting as both server and agent, using the RKE2 version defined in the role defaults.
+### Single node
+
+This playbook deploys RKE2 to one node, which is server and agent. It uses the default RKE2 version of the role. The node `node01` must be in the `masters` group.
 
 ```yaml
 - name: Deploy RKE2
@@ -484,7 +520,9 @@ This playbook will deploy RKE2 to a single node acting as both server and agent,
 
 ```
 
-This playbook will update an already deployed RKE2 cluster (inventory contains one server and multiple workers) to a specific version.
+### Specific version
+
+This playbook upgrades an existing cluster to a specific version. In this example, the inventory has one server and multiple agents.
 
 ```yaml
 - name: Deploy RKE2
@@ -497,7 +535,9 @@ This playbook will update an already deployed RKE2 cluster (inventory contains o
 
 ```
 
-This playbook will deploy RKE2 to a cluster with one server(master) and several agent(worker) nodes in air-gapped mode using the `copy` implementation, which transfers local artifact files from the Ansible controller to the target nodes. It will use Multus and Calico as CNI
+### Air-gapped installation
+
+This playbook deploys one server and multiple agents in air-gapped mode. The `copy` method copies the artifacts from the Ansible controller to the nodes. The CNI is Multus with Calico.
 
 ```yaml
 - name: Deploy RKE2
@@ -514,14 +554,16 @@ This playbook will deploy RKE2 to a cluster with one server(master) and several 
       - rke2.linux-{{ rke2_architecture }}.tar.gz
       - rke2-images.linux-{{ rke2_architecture }}.tar.zst
     rke2_airgap_copy_additional_tarballs:
-      - rke2-images-multus.linux-{{ rke2_architecture }}
-      - rke2-images-calico.linux-{{ rke2_architecture }}
+      - rke2-images-multus.linux-{{ rke2_architecture }}.tar.zst
+      - rke2-images-calico.linux-{{ rke2_architecture }}.tar.zst
   roles:
      - role: lablabs.rke2
 
 ```
 
-This playbook will deploy RKE2 to a cluster with HA server(master) control-plane and several agent(worker) nodes. The server(master) nodes will be tainted so the workload will be distributed only on worker(agent) nodes. The role will install also keepalived on the control-plane nodes and setup VIP address where the Kubernetes API will be reachable. it will also download the Kubernetes config file to the local machine.
+### HA with Keepalived
+
+This playbook deploys an HA control plane and multiple agents. The role installs Keepalived on the server nodes and configures a VIP for the Kubernetes API. The taint keeps workloads on the agent nodes. The role also downloads the kubeconfig file to the Ansible controller.
 
 ```yaml
 - name: Deploy RKE2
@@ -529,7 +571,7 @@ This playbook will deploy RKE2 to a cluster with HA server(master) control-plane
   become: yes
   vars:
     rke2_ha_mode: true
-    rke2_api_ip : 192.168.123.100
+    rke2_api_ip: 192.168.123.100
     rke2_download_kubeconf: true
     rke2_server_node_taints:
       - 'CriticalAddonsOnly=true:NoExecute'
@@ -538,7 +580,9 @@ This playbook will deploy RKE2 to a cluster with HA server(master) control-plane
 
 ```
 
-This playbook will deploy RKE2 to a cluster with HA server(master) control-plane and several agent(worker) nodes using kube-vip for VIP management and LoadBalancer services, and Traefik as the ingress controller instead of the default ingress-nginx. It will also download the Kubernetes config file to the local machine.
+### HA with kube-vip and Traefik
+
+This playbook deploys an HA control plane and multiple agents. kube-vip manages the VIP and the LoadBalancer Services. Traefik replaces the default ingress-nginx controller. The role also downloads the kubeconfig file.
 
 ```yaml
 - name: Deploy RKE2
@@ -561,35 +605,71 @@ This playbook will deploy RKE2 to a cluster with HA server(master) control-plane
      - role: lablabs.rke2
 ```
 
-## Having separate token for agent nodes
+### Upgrade with task files
 
-As per [server configuration documentation](https://docs.rke2.io/reference/server_config) it is possible to define an agent token, which will be used by agent nodes to connect to cluster, giving them less access to cluster than server nodes have.
-Following modifications to above configuration would be necessary:
-- remove `rke2_token` from global vars
-- add to `group_vars/masters.yml`:
+This playbook upgrades a cluster and runs your task files for each node. The role runs the pre-restart file before it drains the node. It runs the post-restart file after it uncordons the node. For example, wait until Longhorn or PostgreSQL rebuilds its replicas. Ansible finds the task files relative to the playbook directory.
+
 ```yaml
-rke2_token: defaultSecret12345
-rke2_agent_token: agentSecret54321
-```
-- add to `group_vars/workers.yml`:
-```yaml
-rke2_token: agentSecret54321
+- name: Upgrade RKE2
+  hosts: all
+  become: yes
+  vars:
+    rke2_version: v1.35.1+rke2r1
+    rke2_rolling_restart_post_tasks_file: hooks/wait_for_longhorn.yml
+  roles:
+     - role: lablabs.rke2
 ```
 
-While changing server token is problematic, agent token can be rotated at will, as long as servers and agents have the same value and the services
-(`rke2-server` and `rke2-agent`, as appropriate) have been restarted to make sure the processes use the new value.
+`hooks/wait_for_longhorn.yml`:
+
+```yaml
+- name: Wait until Prometheus reports all Longhorn volumes as healthy
+  ansible.builtin.uri:
+    url: "{{ prometheus_url }}/api/v1/query?query={{ 'count(longhorn_volume_robustness != 1) or vector(0)' | urlencode }}"
+    return_content: true
+  register: unhealthy_volumes
+  until: unhealthy_volumes.json.data.result[0].value[1] == "0"
+  retries: 60
+  delay: 30
+  delegate_to: localhost
+  become: false
+  vars:
+    prometheus_url: http://prometheus.example.com:9090
+```
+
+## Separate token for agent nodes
+
+You can define a separate token that agent nodes use to join the cluster. This token gives less access than the server token. See the [server configuration documentation](https://docs.rke2.io/reference/server_config).
+
+To use an agent token:
+
+1. Remove `rke2_token` from the global variables.
+2. Add these variables to `group_vars/masters.yml`:
+
+   ```yaml
+   rke2_token: defaultSecret12345
+   rke2_agent_token: agentSecret54321
+   ```
+
+3. Add this variable to `group_vars/workers.yml`:
+
+   ```yaml
+   rke2_token: agentSecret54321
+   ```
+
+A change of the server token is difficult. You can rotate the agent token at any time. Use the same value on the servers and the agents. Then restart the `rke2-server` and `rke2-agent` services, so that they read the new value.
 
 ## Troubleshooting
 
-### Playbook stuck while starting the RKE2 service on agents
+### Playbook stops when the agents start
 
-If the playbook starts to hang at the `Start RKE2 service on the rest of the nodes` task and then fails at the `Wait for remaining nodes to be ready` task, you probably have some limitations on your nodes' network.
+The playbook can stop at the `Start RKE2 service on the rest of the nodes` task. It then fails at a `Wait for remaining nodes to be ready` task. The cause is usually a network restriction between the nodes.
 
-Please check the required *Inbound Rules for RKE2 Server Nodes* at the following link: <https://docs.rke2.io/install/requirements/#networking>.
+Check the [networking requirements](https://docs.rke2.io/install/requirements/#networking), including the inbound rules for the server nodes.
 
-### RKE2 upgrade playbook failed due to an interrupted upgrade
+### Upgrade failed after an interruption
 
-In case the new RKE2 version was installed but not started, rerun the playbook with the variable `rke2_allow_downgrade: true` to bypass the downgrade prevention check.
+If the role installed the new RKE2 version but did not start it, run the playbook again. Set `rke2_allow_downgrade: true` to skip the downgrade check. Remove this setting after the upgrade.
 
 ## License
 

@@ -1,4 +1,9 @@
 ---
+- name: Run pre-drain rolling-restart hook for {{ rke2_node_name }}
+  ansible.builtin.include_tasks: "{{ rke2_rolling_restart_pre_tasks_file }}"
+  run_once: true
+  when: rke2_rolling_restart_pre_tasks_file | length > 0
+
 - name: Cordon and Drain the node {{ rke2_node_name }}
   ansible.builtin.shell: |
     set -o pipefail
@@ -25,7 +30,7 @@
   notify: "Service (re)started"
   when: not rke2_reboot_node_after_upgrade
 
-- name: Reboot {{ rke2_node_name }} and wait for it to come back
+- name: Reboot and wait for the return of node {{ rke2_node_name }}
   ansible.builtin.reboot:
     reboot_timeout: "{{ rke2_reboot_timeout }}"
     msg: "Rebooting to complete RKE2 upgrade to {{ rke2_version }} (ansible-role-rke2)"
@@ -87,3 +92,8 @@
   delegate_to: "{{ active_server | default(groups[rke2_servers_group_name].0) }}"
   run_once: true
   when: rke2_wait_for_all_pods_to_be_healthy
+
+- name: Run post-upgrade rolling-restart hook for {{ rke2_node_name }}
+  ansible.builtin.include_tasks: "{{ rke2_rolling_restart_post_tasks_file }}"
+  run_once: true
+  when: rke2_rolling_restart_post_tasks_file | length > 0
